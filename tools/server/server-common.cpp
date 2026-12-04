@@ -1673,6 +1673,42 @@ json oaicompat_chat_params_parse(
         }
     }
 
+    // Qwen4 rejects enable_thinking=false together with reasoning_effort=high.
+    // A request that disables thinking overrides the server's default effort.
+    // Sending both explicitly is a caller error and must be a 400, not a Jinja 500.
+    {
+        const bool request_set_thinking = chat_template_kwargs_object.contains("enable_thinking");
+        const bool request_set_effort = body.contains("reasoning_effort");
+        const auto effort_it = inputs.chat_template_kwargs.find("reasoning_effort");
+        std::string effort;
+        if (effort_it != inputs.chat_template_kwargs.end()) {
+            effort = effort_it->second;
+            if (effort.size() >= 2 && effort.front() == '"' && effort.back() == '"') {
+                try {
+                    effort = json::parse(effort).get<std::string>();
+                } catch (const std::exception &) {
+                    // Keep the raw value so the conflict message stays actionable.
+                }
+            }
+        }
+        const bool effort_requests_thinking = !effort.empty() && effort != "off" && effort != "none";
+        if (!inputs.enable_thinking && effort_requests_thinking) {
+            if (request_set_thinking && request_set_effort) {
+                throw std::invalid_argument(
+                    "Conflicting thinking settings: enable_thinking=false with reasoning_effort=" + effort +
+                    ". Omit reasoning_effort, or set it to \"off\", when thinking is disabled.");
+            }
+            // The request disabled thinking and did not choose an effort. Drop
+            // the server default so Qwen4's template does not raise a 500.
+            inputs.chat_template_kwargs.erase("reasoning_effort");
+            LOG_WRN("request disabled thinking; cleared inherited reasoning_effort=%s\n", effort.c_str());
+        } else if (inputs.enable_thinking && effort == "off" && request_set_thinking && request_set_effort) {
+            throw std::invalid_argument(
+                "Conflicting thinking settings: enable_thinking=true with reasoning_effort=off. "
+                "Omit enable_thinking, or choose a reasoning_effort other than \"off\".");
+        }
+    }
+
     inputs.force_pure_content = opt.force_pure_content;
 
     // Apply chat template to the list of messages
