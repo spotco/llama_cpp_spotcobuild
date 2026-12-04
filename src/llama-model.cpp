@@ -2652,7 +2652,7 @@ void llama_model::memory_residency(size_t & host_bytes, size_t & device_bytes) c
     host_bytes = 0;
     device_bytes = 0;
 
-    if (hparams.no_alloc) {
+    if (no_alloc()) {
         return;
     }
 
